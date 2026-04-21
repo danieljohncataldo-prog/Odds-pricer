@@ -26,6 +26,7 @@ from config import (
     REQUEST_TIMEOUT,
     MAX_RETRIES,
 )
+from persistence import init_db, save_backtest_results
 
 
 # ---------------------------------------------------------------------------
@@ -608,3 +609,17 @@ if __name__ == "__main__":
     print_backtest_report(result)
     if result.total_trades > 0:
         generate_charts(result, output_dir=args.output_dir)
+
+    # Persist to database
+    init_db()
+    run_id = save_backtest_results(
+        result,
+        markets_tested=len(resolved),
+        params={
+            "kelly_fraction": args.kelly_fraction,
+            "min_edge": args.min_edge,
+            "bankroll": args.bankroll,
+            "markets": args.markets,
+        },
+    )
+    print("Backtest saved to database (run_id={}).".format(run_id), file=sys.stderr)

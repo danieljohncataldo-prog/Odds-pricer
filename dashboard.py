@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 
 from flask import Flask, jsonify, render_template_string
 
-from persistence import get_db, DB_PATH
+from persistence import get_db, DB_PATH, get_backtest_runs, get_backtest_trades
 from paper_trader import (
     get_performance_metrics,
     get_account_history,
@@ -218,6 +218,7 @@ DASHBOARD_HTML = """
                 <div class="tab">Trades</div>
                 <div class="tab">Signals</div>
                 <div class="tab">Performance</div>
+                <div class="tab" onclick="loadBacktest()">Backtest</div>
             </div>
         </div>
         <div class="updated">Updated <span id="updated-time">—</span></div>
@@ -342,6 +343,12 @@ DASHBOARD_HTML = """
                     <tr><td colspan="6" class="empty">No closed positions yet</td></tr>
                 </tbody>
             </table>
+        </div>
+
+        <div class="section" id="backtest-section" style="display:none">
+            <div class="section-title">Backtest History</div>
+            <div class="section-subtitle">simulated fractional Kelly on resolved markets</div>
+            <div id="backtest-content"><p class="empty">Loading...</p></div>
         </div>
     </div>
 
@@ -528,6 +535,47 @@ DASHBOARD_HTML = """
         }
     }
 
+    async function loadBacktest() {
+        const section = document.getElementById('backtest-section');
+        section.style.display = 'block';
+        section.scrollIntoView({behavior: 'smooth'});
+        const data = await fetch('/api/backtest').then(r => r.json());
+        const el = document.getElementById('backtest-content');
+        if (!data.runs || data.runs.length === 0) {
+            el.innerHTML = '<p class="empty">No backtest runs yet. Run python3 backtester.py to generate data.</p>';
+            return;
+        }
+        el.innerHTML = data.runs.map(r => `
+            <div style="margin-bottom:24px; padding:16px; background:#11151e; border-radius:6px; border:1px solid #2a3045">
+                <div style="display:flex; gap:32px; flex-wrap:wrap; margin-bottom:12px">
+                    <span><span style="color:#6b7280;font-size:11px;text-transform:uppercase">Run</span><br><b>#${r.id}</b> &nbsp;<span style="color:#6b7280;font-size:12px">${r.timestamp}</span></span>
+                    <span><span style="color:#6b7280;font-size:11px;text-transform:uppercase">Trades</span><br><b>${r.total_trades}</b></span>
+                    <span><span style="color:#6b7280;font-size:11px;text-transform:uppercase">Win Rate</span><br><b class="${r.hit_rate >= 0.55 ? 'value-positive' : 'value-warning'}">${(r.hit_rate*100).toFixed(1)}%</b></span>
+                    <span><span style="color:#6b7280;font-size:11px;text-transform:uppercase">Total P&L</span><br><b class="${r.total_pnl >= 0 ? 'value-positive' : 'value-negative'}">${fmtSignedMoney(r.total_pnl)}</b></span>
+                    <span><span style="color:#6b7280;font-size:11px;text-transform:uppercase">ROI</span><br><b class="${r.roi >= 0 ? 'value-positive' : 'value-negative'}">${(r.roi*100).toFixed(1)}%</b></span>
+                    <span><span style="color:#6b7280;font-size:11px;text-transform:uppercase">Wagered</span><br><b>${fmtMoney(r.total_wagered)}</b></span>
+                    <span><span style="color:#6b7280;font-size:11px;text-transform:uppercase">Avg Edge</span><br><b>${(r.avg_edge*100).toFixed(1)}%</b></span>
+                    <span><span style="color:#6b7280;font-size:11px;text-transform:uppercase">Max Drawdown</span><br><b class="value-negative">${fmtMoney(r.max_drawdown)}</b></span>
+                    <span><span style="color:#6b7280;font-size:11px;text-transform:uppercase">Markets</span><br><b>${r.markets_tested}</b></span>
+                </div>
+                <table style="font-size:12px">
+                    <thead><tr><th>Market</th><th>Date</th><th>Side</th><th>Entry</th><th>Edge</th><th>Bet</th><th>P&L</th></tr></thead>
+                    <tbody>${(r.trades || []).map(t => `
+                        <tr>
+                            <td title="${t.question}">${t.question.slice(0,50)}${t.question.length>50?'…':''}</td>
+                            <td>${t.entry_date}</td>
+                            <td><span class="side-${t.side.toLowerCase()}">${t.side}</span></td>
+                            <td>${t.entry_price.toFixed(3)}</td>
+                            <td>${(t.edge*100).toFixed(1)}%</td>
+                            <td>${fmtMoney(t.bet_amount)}</td>
+                            <td class="${t.pnl >= 0 ? 'value-positive' : 'value-negative'}">${fmtSignedMoney(t.pnl)}</td>
+                        </tr>
+                    `).join('')}</tbody>
+                </table>
+            </div>
+        `).join('');
+    }
+
     refresh();
     setInterval(refresh, 10000);  // refresh every 10s
     window.addEventListener('resize', () => drawChart(window._lastHistory || []));
@@ -598,6 +646,14 @@ def api_signals():
 @app.route("/api/history")
 def api_history():
     return jsonify(get_account_history())
+
+
+@app.route("/api/backtest")
+def api_backtest():
+    runs = get_backtest_runs(limit=10)
+    for run in runs:
+        run["trades"] = get_backtest_trades(run["id"])
+    return jsonify({"runs": runs})
 
 
 def main():

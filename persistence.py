@@ -121,10 +121,45 @@ def init_db(db_path=DB_PATH):
                 status TEXT DEFAULT 'open'
             );
 
+            CREATE TABLE IF NOT EXISTS backtest_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL DEFAULT (datetime('now')),
+                total_trades INTEGER NOT NULL,
+                winning_trades INTEGER NOT NULL,
+                losing_trades INTEGER NOT NULL,
+                hit_rate REAL NOT NULL,
+                total_pnl REAL NOT NULL,
+                total_wagered REAL NOT NULL,
+                roi REAL NOT NULL,
+                avg_edge REAL NOT NULL,
+                avg_pnl_per_trade REAL NOT NULL,
+                max_drawdown REAL NOT NULL,
+                markets_tested INTEGER NOT NULL,
+                equity_curve_json TEXT,
+                params_json TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS backtest_trades (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id INTEGER NOT NULL REFERENCES backtest_runs(id),
+                question TEXT NOT NULL,
+                entry_date TEXT NOT NULL,
+                side TEXT NOT NULL,
+                entry_price REAL NOT NULL,
+                fair_value REAL NOT NULL,
+                edge REAL NOT NULL,
+                kelly_fraction REAL NOT NULL,
+                bet_amount REAL NOT NULL,
+                outcome REAL NOT NULL,
+                pnl REAL NOT NULL,
+                days_to_resolution INTEGER NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_rec_market ON recommendations(market_id);
             CREATE INDEX IF NOT EXISTS idx_rec_resolved ON recommendations(resolved);
             CREATE INDEX IF NOT EXISTS idx_snap_market ON market_snapshots(market_id);
             CREATE INDEX IF NOT EXISTS idx_portfolio_status ON portfolio(status);
+            CREATE INDEX IF NOT EXISTS idx_bt_trades_run ON backtest_trades(run_id);
         """)
 
         # --- Schema migrations for new columns ---
@@ -134,6 +169,72 @@ def init_db(db_path=DB_PATH):
             ("barrier_skew", "REAL"),
             ("cross_platform_arb_edge", "REAL"),
         ])
+
+
+# ---------------------------------------------------------------------------
+# Backtest persistence
+# ---------------------------------------------------------------------------
+
+def save_backtest_results(result, markets_tested, params=None, db_path=DB_PATH):
+    """Save a backtest run and its individual trades to the database."""
+    import json as _json
+    with get_db(db_path) as conn:
+        cur = conn.execute("""
+            INSERT INTO backtest_runs (
+                total_trades, winning_trades, losing_trades, hit_rate,
+                total_pnl, total_wagered, roi, avg_edge,
+                avg_pnl_per_trade, max_drawdown, markets_tested,
+                equity_curve_json, params_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            result.total_trades,
+            result.winning_trades,
+            result.losing_trades,
+            result.hit_rate,
+            result.total_pnl,
+            result.total_wagered,
+            result.roi,
+            result.avg_edge,
+            result.avg_pnl_per_trade,
+            result.max_drawdown,
+            markets_tested,
+            _json.dumps(result.equity_curve),
+            _json.dumps(params or {}),
+        ))
+        run_id = cur.lastrowid
+        conn.executemany("""
+            INSERT INTO backtest_trades (
+                run_id, question, entry_date, side, entry_price,
+                fair_value, edge, kelly_fraction, bet_amount,
+                outcome, pnl, days_to_resolution
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, [
+            (
+                run_id, t.question, t.entry_date, t.side, t.entry_price,
+                t.fair_value, t.edge, t.kelly_fraction, t.bet_amount,
+                t.outcome, t.pnl, t.days_to_resolution,
+            )
+            for t in result.trades
+        ])
+    return run_id
+
+
+def get_backtest_runs(limit=10, db_path=DB_PATH):
+    """Return the most recent backtest run summaries."""
+    with get_db(db_path) as conn:
+        rows = conn.execute("""
+            SELECT * FROM backtest_runs ORDER BY id DESC LIMIT ?
+        """, (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_backtest_trades(run_id, db_path=DB_PATH):
+    """Return all trades for a given backtest run."""
+    with get_db(db_path) as conn:
+        rows = conn.execute("""
+            SELECT * FROM backtest_trades WHERE run_id = ? ORDER BY entry_date
+        """, (run_id,)).fetchall()
+        return [dict(r) for r in rows]
 
 
 # ---------------------------------------------------------------------------
