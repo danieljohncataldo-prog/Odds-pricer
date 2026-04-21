@@ -70,7 +70,18 @@ crypto-odds-pricer/
 └── .secrets/              # Kalshi private key (gitignored)
 ```
 
-## Setup
+## One-Command Setup
+
+```bash
+cd /Users/danielcataldo/crypto-odds-pricer
+./run.sh          # opens interactive menu
+./run.sh setup    # install deps, verify env
+./run.sh paper    # run a paper trading cycle
+./run.sh dashboard  # open web UI at http://localhost:8080
+./run.sh help     # see all commands
+```
+
+## Manual Setup (alternative)
 
 ```bash
 # 1. Install dependencies
