@@ -1,0 +1,10 @@
+.secrets/
+.env
+*.pem
+pricer.db
+pricer.db-shm
+pricer.db-wal
+__pycache__/
+*.pyc
+charts/
+*.png
