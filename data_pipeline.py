@@ -103,7 +103,15 @@ def fetch_polymarket_crypto_markets(limit=100):
                 # Get spread from market data if available
                 spread_val = float(mkt.get("spread", 0) or 0) if mkt.get("spread") else None
 
+                # clobTokenIds is usually returned as a JSON-encoded string list,
+                # e.g. '["123...","456..."]'. Parse it before indexing.
+                import json as _json
                 clob_ids = mkt.get("clobTokenIds", [])
+                if isinstance(clob_ids, str):
+                    try:
+                        clob_ids = _json.loads(clob_ids)
+                    except (_json.JSONDecodeError, TypeError, ValueError):
+                        clob_ids = []
                 token_yes = clob_ids[0] if clob_ids and len(clob_ids) > 0 else ""
                 token_no = clob_ids[1] if clob_ids and len(clob_ids) > 1 else ""
 

@@ -30,6 +30,7 @@ class TradeRecommendation:
     reasoning: str
     group: str = ""             # correlation group name, if any
     kelly_mode: str = "dynamic"
+    signal_source: str = "midpoint"  # "deribit", "structural", "cross_platform_arb", "cross_market", "midpoint"
 
 
 # ---------------------------------------------------------------------------
@@ -149,18 +150,56 @@ def generate_recommendations(
     group_max_allocation=0.15,
     deribit_cache=None,
     structural_cache=None,
+    check_book_depth=False,
+    min_book_depth=50,
 ):
     """
     Full pipeline: estimate fair values, size with dynamic Kelly,
     apply correlation grouping, rank, and return recommendations.
+
+    Args:
+        check_book_depth: if True, fetches live order book for each market
+                          with a positive Kelly bet and applies the depth gate.
+                          Adds ~1 API call per candidate trade.
+        min_book_depth: hard floor on top-of-book contracts (your friend's Gate 9)
     """
     # Step 1: Fair value estimation
     estimates = estimate_all(markets, deribit_cache=deribit_cache, structural_cache=structural_cache)
 
     # Step 2: Kelly sizing for all markets
     sized = []
+    book_depth_cache = {}
+
+    # First pass: size without depth check, to know which markets to fetch books for
+    preliminary = []
     for est in estimates:
         ks = calculate_kelly(est, bankroll=bankroll, mode=mode)
+        preliminary.append((est, ks))
+
+    # For markets with positive bets, fetch order book depth (if enabled)
+    if check_book_depth:
+        from order_book import fetch_book_depth
+        for est, ks in preliminary:
+            if ks.side == "NO_BET" or ks.bet_amount <= 0:
+                continue
+            if est.market.source != "polymarket":
+                continue  # depth gate only for CLOB markets
+            token_id = est.market.metadata.get(
+                "token_yes" if ks.side == "YES" else "token_no", ""
+            )
+            if token_id:
+                depth = fetch_book_depth(token_id)
+                if depth is not None:
+                    book_depth_cache[est.market.market_id] = depth
+
+    # Second pass: re-size with depth gate
+    for est, ks in preliminary:
+        depth = book_depth_cache.get(est.market.market_id) if check_book_depth else None
+        if check_book_depth and ks.side != "NO_BET" and ks.bet_amount > 0:
+            ks = calculate_kelly(
+                est, bankroll=bankroll, mode=mode,
+                book_depth=depth, min_book_depth=min_book_depth,
+            )
         sized.append((est, ks))
 
     # Step 3: Detect correlated groups
@@ -211,6 +250,7 @@ def generate_recommendations(
             reasoning=_build_reasoning(est, ks, group_name=stem),
             group=stem,
             kelly_mode=ks.mode,
+            signal_source=getattr(est, 'signal_source', 'midpoint'),
         )
         recommendations.append(rec)
 
@@ -238,6 +278,7 @@ def generate_recommendations(
             confidence=ks.confidence,
             reasoning=_build_reasoning(est, ks),
             kelly_mode=ks.mode,
+            signal_source=getattr(est, 'signal_source', 'midpoint'),
         )
         recommendations.append(rec)
 

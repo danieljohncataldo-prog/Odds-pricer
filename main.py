@@ -37,6 +37,12 @@ def parse_args():
     parser.add_argument("--fast", action="store_true", help="Skip Deribit vol (faster)")
     parser.add_argument("--arb-only", action="store_true", help="Only show structural arb scan")
     parser.add_argument("--no-log", action="store_true")
+    parser.add_argument("--paper", action="store_true",
+                        help="Execute paper trades on top recommendations and track P&L")
+    parser.add_argument("--paper-status", action="store_true",
+                        help="Show paper trading status and exit")
+    parser.add_argument("--max-new-positions", type=int, default=5,
+                        help="Max new paper positions per cycle (default 5)")
     return parser.parse_args()
 
 
@@ -45,6 +51,12 @@ def main():
 
     import config
     config.MIN_EDGE_THRESHOLD = args.min_edge
+
+    # --- Paper status short-circuit ---
+    if args.paper_status:
+        from paper_trader import print_status
+        print_status()
+        return
 
     # --- Step 1: Fetch markets ---
     print("Fetching markets...", file=sys.stderr)
@@ -137,6 +149,32 @@ def main():
         if recs:
             log_recommendations_batch(recs, barrier_cache=deribit_cache)
             print("  Logged {} recs".format(len(recs)), file=sys.stderr)
+
+    # --- Step 5b: Paper trading cycle ---
+    if args.paper:
+        from paper_trader import run_cycle, print_status
+        print("Running paper trading cycle...", file=sys.stderr)
+        result = run_cycle(
+            recs, markets,
+            max_new_positions=args.max_new_positions,
+            min_confidence=0.3,
+        )
+        print("  Cycle #{}: cash=${:,.2f} deployed=${:,.2f} unrealized=${:+,.2f} total=${:,.2f}".format(
+            result["cycle"], result["cash"], result["deployed"],
+            result["unrealized_pnl"], result["total_value"],
+        ), file=sys.stderr)
+        if result["new_positions"]:
+            print("  Entered {} new positions:".format(len(result["new_positions"])), file=sys.stderr)
+            for p in result["new_positions"]:
+                print("    [{}] {} @ {:.3f} bet=${:.2f} [{}]".format(
+                    p["side"], p["question"][:50], p["price"],
+                    p["bet"], p["signal_source"],
+                ), file=sys.stderr)
+        if result["closed_this_cycle"] > 0:
+            print("  Closed {} positions".format(result["closed_this_cycle"]), file=sys.stderr)
+        print("", file=sys.stderr)
+        print_status()
+        return
 
     # --- Step 6: Output ---
     print("", file=sys.stderr)

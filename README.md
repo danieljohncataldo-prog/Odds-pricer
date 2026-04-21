@@ -74,7 +74,7 @@ crypto-odds-pricer/
 
 ```bash
 # 1. Install dependencies
-pip3 install requests cryptography matplotlib
+pip3 install requests cryptography matplotlib flask
 
 # 2. (Optional) Set Kalshi credentials
 export KALSHI_API_KEY="your-key-id"
@@ -85,7 +85,43 @@ python3 main.py              # Full pipeline with Deribit
 python3 main.py --fast       # Skip Deribit (faster, no edge signal)
 python3 main.py --arb-only   # Only structural arb scan
 python3 main.py --json       # Machine-readable output
+python3 main.py --paper      # Paper-trade top recommendations and mark to market
+python3 main.py --paper-status   # Show paper trading status
+
+# 4. Dashboard (in another terminal)
+python3 dashboard.py --port 8080
+# Open http://localhost:8080
 ```
+
+## Paper Trading Mode
+
+Mirrors your friend's Kalshi bot simulation loop: simulates entering positions, marks them to market each cycle using live Polymarket CLOB best-bid data, tracks unrealized + realized P&L, closes expired markets, and reports win rate / Sharpe / max drawdown.
+
+```
+python3 main.py --paper                    # run 1 cycle (enters + marks)
+python3 main.py --paper-status             # snapshot of current account
+python3 paper_trader.py --history          # cycle-by-cycle log
+python3 paper_trader.py --reset            # wipe and start over
+```
+
+Each cycle: (1) marks all open positions to best-bid, (2) closes expired markets, (3) enters up to N new positions from top recommendations, (4) snapshots account state. Starting bankroll: $1,000.
+
+## Dashboard
+
+`python3 dashboard.py` serves a web UI at `http://localhost:8080` with:
+
+- Account value over time (line chart with starting-value reference)
+- Total / cash / deployed / win rate / Sharpe / max drawdown metric cards
+- Open positions table with mark-to-market unrealized P&L
+- **Performance by signal source** — which signal types (Deribit, structural, cross-platform arb) are actually making money
+- Closed positions with realized P&L
+- Auto-refreshes every 10 seconds via `/api/*` JSON endpoints
+
+Uses Flask + vanilla JS (no build step). API endpoints: `/api/metrics`, `/api/positions/open`, `/api/positions/closed`, `/api/signals`, `/api/history`.
+
+## Order Book Depth Gate
+
+`order_book.fetch_book_depth(token_id)` fetches the Polymarket CLOB book and returns top-of-book size, depth within 1%/3% of mid, spread, and total bid/ask size. Pass `check_book_depth=True` to `generate_recommendations()` to apply Gate 9 (your friend's bot — minimum 50 contracts top-of-book). Sizes the bet down proportionally if book is thinner than 3× target contracts, skips entirely below the floor.
 
 ## Example Output
 

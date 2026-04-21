@@ -110,6 +110,8 @@ def calculate_kelly(
     min_edge=MIN_EDGE_THRESHOLD,
     max_position=MAX_POSITION_PCT,
     mode="dynamic",
+    book_depth=None,
+    min_book_depth=50,
 ):
     """
     Calculate bet size for a market.
@@ -117,6 +119,11 @@ def calculate_kelly(
     Modes:
       - "fixed":   static fractional Kelly (original behavior)
       - "dynamic": confidence-tiered Kelly fraction (recommended)
+
+    Args:
+        book_depth: optional BookDepth for order book-aware sizing.
+                    If provided, applies a liquidity gate (your friend's Gate 9).
+        min_book_depth: hard floor on top-of-book contracts. Below this, no bet.
     """
     side, edge, price, fair = _pick_side(estimate)
 
@@ -152,6 +159,21 @@ def calculate_kelly(
     capped = min(max(sized, 0.0), max_position)
 
     bet_amount = capped * bankroll
+
+    # Order book depth gate (Gate 9 from your friend's bot)
+    # Applied after sizing so the gate sees the actual bet we want to place
+    if book_depth is not None:
+        from order_book import depth_gate_multiplier
+        depth_mult = depth_gate_multiplier(
+            book_depth,
+            min_contracts=min_book_depth,
+            target_bet_usd=bet_amount,
+            entry_price=price,
+        )
+        if depth_mult <= 0.0:
+            return _no_bet(edge, price, fair, estimate.confidence)
+        bet_amount = bet_amount * depth_mult
+        capped = capped * depth_mult
 
     # Expected value per dollar
     ev = (fair / price - 1.0) if price > 0 else 0.0
